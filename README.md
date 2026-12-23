@@ -17,12 +17,12 @@ Fast, single-binary Rust CLI, MCP server, JSON-RPC 2.0 server, and HTTP API with
 
 ```sh
 # Run without installing globally
-npx hocos version
-npx hocos --compact call formats.convert --arg input_path=data.json --arg output_path=data.yaml
-npx hocos mcp --compact
+npx hocos-cli version
+npx hocos-cli --compact call formats.convert --arg input_path=data.json --arg output_path=data.yaml
+npx hocos-cli mcp --compact
 
-# Or install once globally
-npm install -g hocos
+# Or install once globally (adds `hocos` command)
+npm install -g hocos-cli
 hocos version
 ```
 

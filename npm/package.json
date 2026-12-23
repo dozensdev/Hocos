@@ -1,5 +1,5 @@
 {
-  "name": "hocos",
+  "name": "hocos-cli",
   "version": "0.1.0",
   "description": "Zero-dependency Rust universal file converter, parser, condenser, and MCP tool engine (264 tools).",
   "license": "MIT",
@@ -44,7 +44,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/dozensdev/Hocos.git"
+    "url": "git+https://github.com/dozensdev/Hocos.git"
   },
   "homepage": "https://github.com/dozensdev/Hocos",
   "bugs": {

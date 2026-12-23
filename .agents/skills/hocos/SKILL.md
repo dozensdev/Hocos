@@ -13,14 +13,14 @@ Zero-dependency Rust universal tool engine with 264 tools across 26 categories (
 Prefer a local `hocos` binary if installed; otherwise use npm/npx:
 
 ```sh
-# One-time global install (recommended)
-npm install -g hocos
+# One-time global install (recommended; adds `hocos` command)
+npm install -g hocos-cli
 
 # Or run without global install
-npx hocos version
+npx hocos-cli version
 ```
 
-If `hocos` is on `PATH`, run `hocos ...`; otherwise prefix with `npx hocos ...`.
+If `hocos` is on `PATH`, run `hocos ...`; otherwise prefix with `npx hocos-cli ...`.
 
 ## Core Agent Loop (Token-Lean)
 

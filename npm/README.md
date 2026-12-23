@@ -1,20 +1,20 @@
-# hocos (npm wrapper)
+# hocos-cli (npm wrapper)
 
 Zero-dependency Rust universal file converter, parser, condenser, and MCP tool engine (264 tools).
 
 ## Run once with `npx`
 
 ```sh
-npx hocos version
-npx hocos list --categories
-npx hocos --compact call formats.convert --arg input_path=data.json --arg output_path=data.yaml
-npx hocos mcp --compact
+npx hocos-cli version
+npx hocos-cli list --categories
+npx hocos-cli --compact call formats.convert --arg input_path=data.json --arg output_path=data.yaml
+npx hocos-cli mcp --compact
 ```
 
 ## Install once globally
 
 ```sh
-npm install -g hocos
+npm install -g hocos-cli
 hocos version
 ```
 
@@ -34,7 +34,7 @@ hocos version
 
 ## Publishing checklist
 
-1. Replace `OWNER/hocos` in `package.json` with your real GitHub `owner/repo`.
+1. `package.json` is configured for `dozensdev/Hocos`.
 2. Push a git tag (e.g. `v0.1.0`) — `.github/workflows/release.yml` builds all 5 binaries and `SHA256SUMS.txt`.
 3. Update `version` in `package.json` to match `Cargo.toml`.
 4. Copy root `LICENSE` into `npm/` (optional) and publish:
