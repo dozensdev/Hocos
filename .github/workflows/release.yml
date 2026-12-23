@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: hocos-x86_64-unknown-linux-gnu
+            bin: target/x86_64-unknown-linux-gnu/release/hocos
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            asset: hocos-aarch64-unknown-linux-gnu
+            bin: target/aarch64-unknown-linux-gnu/release/hocos
+            cross: true
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: hocos-aarch64-apple-darwin
+            bin: target/aarch64-apple-darwin/release/hocos
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: hocos-x86_64-apple-darwin
+            bin: target/x86_64-apple-darwin/release/hocos
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: hocos-x86_64-pc-windows-msvc.exe
+            bin: target/x86_64-pc-windows-msvc/release/hocos.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross-linker (linux arm64)
+        if: matrix.cross
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+      - name: Build release binary
+        run: cargo build --release -p hocos --target ${{ matrix.target }}
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum hocos-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

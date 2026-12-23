@@ -1,0 +1,56 @@
+{
+  "name": "hocos",
+  "version": "0.1.0",
+  "description": "Zero-dependency Rust universal file converter, parser, condenser, and MCP tool engine (264 tools).",
+  "license": "MIT",
+  "bin": {
+    "hocos": "bin/hocos.js"
+  },
+  "files": [
+    "bin/",
+    "install.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "keywords": [
+    "cli",
+    "mcp",
+    "converter",
+    "parser",
+    "pdf",
+    "docx",
+    "xlsx",
+    "json",
+    "yaml",
+    "toml",
+    "rust",
+    "ai-agent",
+    "token-efficiency"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dozensdev/Hocos.git"
+  },
+  "homepage": "https://github.com/dozensdev/Hocos",
+  "bugs": {
+    "url": "https://github.com/dozensdev/Hocos/issues"
+  },
+  "hocos": {
+    "releaseBase": "https://github.com/dozensdev/Hocos/releases/download/v{version}"
+  }
+}

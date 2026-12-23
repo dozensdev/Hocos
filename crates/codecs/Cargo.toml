@@ -1,0 +1,9 @@
+[package]
+name = "hocos-codecs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.75"
+
+[dependencies]
+hocos-core = { workspace = true }

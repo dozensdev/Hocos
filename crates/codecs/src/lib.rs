@@ -1,0 +1,44 @@
+//! `hocos-codecs`: pure, std-only algorithms and format codecs used by the tools.
+//! Nothing in this crate touches the filesystem or network.
+
+pub mod crypto;
+pub mod encode;
+pub mod regex;
+pub mod yaml;
+pub mod toml;
+pub mod xml;
+pub mod csv_ini;
+pub mod json5;
+pub mod html;
+pub mod markdown;
+pub mod compress;
+pub mod lz4;
+pub mod archive;
+pub mod zip_crypto;
+pub mod image;
+pub mod gif;
+pub mod qr;
+pub mod svg;
+pub mod media;
+pub mod sqlite;
+pub mod wav;
+pub mod mp3;
+pub mod mp4;
+pub mod flac;
+pub mod containers;
+pub mod pdf;
+pub mod pdf_extra;
+pub mod office;
+pub mod textutil;
+pub mod diff;
+pub mod url;
+pub mod jsonpath;
+pub mod css;
+pub mod date;
+pub mod sql;
+pub mod glob;
+pub mod semver;
+pub mod toon;
+pub mod cmd_condense;
+pub mod condense;
+pub mod outline;

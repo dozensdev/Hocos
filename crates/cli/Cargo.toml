@@ -1,0 +1,15 @@
+[package]
+name = "hocos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.75"
+
+[[bin]]
+name = "hocos"
+path = "src/main.rs"
+
+[dependencies]
+hocos-core = { workspace = true }
+hocos-codecs = { workspace = true }
+hocos-tools = { workspace = true }

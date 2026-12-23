@@ -1,0 +1,16 @@
+# Rust build artifacts
+/target/
+
+# Local caches & temporary test outputs
+/test/
+
+# npm wrapper runtime artifacts
+/npm/vendor/
+/npm/*.tgz
+node_modules/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
