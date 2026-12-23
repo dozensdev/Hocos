@@ -1,15 +1,14 @@
 <p align="center">
   <img src="docs/banner.svg" alt="hocos — 264 tools in a 3.3 MB zero-dependency Rust binary" width="100%">
 </p>
-<p align="center"><sub><strong>hocos</strong> — Zero-dependency Rust universal file converter, parser &amp; MCP tool engine</sub></p>
+<p align="center"><sub><strong>hocos</strong> — Built for AI agents. 264 tools in a 3.3 MB zero-dependency Rust binary.</sub></p>
 
-Fast, single-binary Rust CLI, MCP server, JSON-RPC 2.0 server, and HTTP API with **264 built-in tools across 26 categories**. Built for AI agents and developers to convert, parse, query, inspect, and transform files without writing throwaway scripts.
+Stop wasting LLM tokens on throwaway Python, Node, or bash scripts just to convert or inspect a file. Call `npx hocos-cli` or `hocos` once — **one command, 264 tools, 0 external crates.**
 
-- **Zero external Rust crates** (`std` only; `Cargo.lock` contains only workspace crates).
-- **3.27 MiB stripped release binary** (`3,432,448` bytes on Windows x64).
-- **12–22 ms cold-start** per CLI call.
-- **Lazy MCP discovery & built-in condensers**: `hocos mcp --compact` exposes 7 meta-tools instead of 264 full schemas (`124,702 B → 1,743 B` upfront `tools/list` payload); `text.condense`, `logs.condense`, `code.outline`, and `--format toon` shrink inputs explicitly passed through `hocos`.
-- **Brand-neutral**: uses `hocos_core::BRAND` (`hocos`) so renaming stays centralized.
+- **Built for AI agents**: replaces script-writing loops for PDF, DOCX, XLSX, PPTX, MP4, audio, images, JSON/YAML/TOML/XML/CSV, archives, logs, and SQLite.
+- **Tiny & fast**: **3.28 MiB** stripped binary (`3,434,496` B on Windows x64), `12–22 ms` cold-start, **zero external Rust dependencies** (`std` only).
+- **One engine, 4 interfaces**: CLI, MCP stdio server (`--compact` lazy discovery), JSON-RPC 2.0, and HTTP/1.1 API.
+- **Built-in condensers**: `text.condense`, `logs.condense`, `code.outline`, and `--format toon` shrink noisy logs, test/build output, code, and tables you pass in.
 
 ## Install & Build
 
