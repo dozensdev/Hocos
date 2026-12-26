@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "hocos"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hocos-codecs",
  "hocos-core",
@@ -13,18 +13,18 @@ dependencies = [
 
 [[package]]
 name = "hocos-codecs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hocos-core",
 ]
 
 [[package]]
 name = "hocos-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "hocos-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hocos-codecs",
  "hocos-core",

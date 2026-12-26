@@ -1,6 +1,6 @@
 {
   "name": "hocos-cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency Rust universal file converter, parser, condenser, and MCP tool engine (264 tools).",
   "license": "MIT",
   "bin": {

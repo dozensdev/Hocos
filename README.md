@@ -175,12 +175,12 @@ To keep the binary small with zero external crates, these formats are limited or
 - **PDF**: text creation, `/Rotate` (lossless incremental update on uncompressed `/Type /Page` dicts), diagonal watermarks, `Page X of Y` footers, `ToUnicode` CMap parser, and FlateDecode text extraction are native. `pdf.merge`/`split`/`watermark`/`page_numbers` rebuild clean text PDFs without preserving non-text graphics. Encrypted PDFs and object streams are not parsed.
 - **Office**: DOCX/XLSX/PPTX read and basic creation are native. `docx.replace` patches `<w:t>` runs directly inside the ZIP archive, preserving styles, fonts, headers, footers, tables, and embedded media losslessly.
 - **Archives**: ZIP/ZIP64 (Store, Deflate, WinZip AES-256 AE-2, legacy ZipCrypto, real DOS timestamps, comments), TAR, GZIP, ZLIB, DEFLATE, and LZ4 (`LZ4B` framed) are native. Multi-disk `.z01` archives, non-Deflate ZIP methods (BZip2/LZMA/PPMd/Deflate64), and 7z/RAR/CAB/ISO require `7z` with `--allow-exec`. Zstd and Brotli are not bundled.
-- **Database**: `db.info`, `db.tables`, `db.schema`, and `db.export` read standard SQLite v3 databases natively (zero `sqlite3` needed; overflow pages not yet supported). Writes, backups, diffs, and arbitrary SQL queries use optional `sqlite3` with `--allow-exec`.
+- **Database**: `db.info`, `db.tables`, `db.schema`, and `db.export` read standard SQLite v3 databases natively including overflow page chains (zero `sqlite3` needed; WAL journals not yet supported). Writes, backups, diffs, and arbitrary SQL queries use optional `sqlite3` with `--allow-exec`.
 - **Networking**: plain HTTP/1.1 is native; HTTPS uses the optional OS `curl` backend when `--allow-exec` and `--allow-net` are enabled (TLS is not bundled in `std`).
 
 ## Verification
 
-- `cargo test --workspace`: 189/189 passed (`cli-core`: 20, `cli-codecs`: 159, `cli`: 2 unit + 8 e2e).
+- `cargo test --workspace`: 202/202 passed (`cli-core`: 21, `cli-codecs`: 160, `cli-tools`: 6, `cli`: 6 unit + 9 e2e).
 - `cargo check --workspace`: 0 errors, 0 warnings.
 - Sample-file end-to-end suite (`test/`): 62/62 passed.
 - Line limit: every file ≤ 1,300 lines.

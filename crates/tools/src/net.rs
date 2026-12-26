@@ -167,8 +167,7 @@ fn http_native(
     follow: bool,
 ) -> Result<HttpResponse, ToolError> {
     let started = Instant::now();
-    let mut timeout_ms = ctx.timeout_ms.clamp(1000, 120_000);
-    let _ = &mut timeout_ms;
+    let timeout_ms = ctx.timeout_ms.clamp(1000, 120_000);
     let mut current = url.clone();
     let mut redirects: Vec<Value> = Vec::new();
     let mut cur_method = method.to_ascii_uppercase();
@@ -225,6 +224,7 @@ fn http_native(
         let mut buf = [0u8; 16 * 1024];
         let header_cap = 256 * 1024;
         let mut header_end: Option<usize> = None;
+        let mut is_chunked = false;
         let body_limit = max_bytes.saturating_add(1024 * 1024);
         loop {
             ctx.check_cancel()?;
@@ -234,15 +234,15 @@ fn http_native(
                     raw.extend_from_slice(&buf[..n]);
                     if header_end.is_none() {
                         header_end = find_bytes(&raw, b"\r\n\r\n").map(|p| p + 4).or_else(|| find_bytes(&raw, b"\n\n").map(|p| p + 2));
-                        if header_end.is_none() && raw.len() > header_cap {
+                        if let Some(he) = header_end {
+                            is_chunked = String::from_utf8_lossy(&raw[..he])
+                                .to_ascii_lowercase()
+                                .contains("transfer-encoding: chunked");
+                        } else if raw.len() > header_cap {
                             return Err(ToolError::limit("HTTP response headers are too large"));
                         }
                     }
                     if let Some(he) = header_end {
-                        let is_chunked = {
-                            let head = String::from_utf8_lossy(&raw[..he]).to_ascii_lowercase();
-                            head.contains("transfer-encoding: chunked")
-                        };
                         let encoded_limit = if is_chunked { max_bytes.saturating_mul(2).saturating_add(65536) } else { body_limit };
                         if raw.len() - he > encoded_limit {
                             return Err(ToolError::limit(format!("response body exceeds the limit of {} bytes", max_bytes))

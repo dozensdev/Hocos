@@ -5,7 +5,6 @@
 use crate::json::{obj, Value};
 use crate::tool::Tool;
 use crate::util::closest;
-use std::collections::HashSet;
 
 const STOPWORDS: &[&str] = &[
     "a", "an", "the", "to", "of", "in", "on", "at", "by", "for", "from", "with", "into", "as", "and", "or",
@@ -56,19 +55,10 @@ pub fn score_tool(tool: &Tool, tokens: &[String], query_lower: &str) -> f64 {
         .filter(|s| !s.is_empty())
         .map(stem)
         .collect();
-    let kw_tokens: HashSet<String> = tool.keywords.iter().flat_map(|k| tokenize(k)).collect();
-    let kw_phrases: Vec<String> = tool
-        .keywords
-        .iter()
-        .filter(|k| k.contains(' '))
-        .map(|k| k.to_ascii_lowercase())
-        .collect();
-    let mut doc = String::with_capacity(tool.summary.len() + tool.description.len() + 8);
-    doc.push_str(tool.summary);
-    doc.push(' ');
-    doc.push_str(tool.description);
-    let doc_tokens: HashSet<String> = tokenize(&doc).into_iter().collect();
-    let param_tokens: HashSet<String> = tool
+    let kw_tokens: Vec<String> = tool.keywords.iter().flat_map(|k| tokenize(k)).collect();
+    let mut doc_tokens: Vec<String> = tokenize(tool.summary);
+    doc_tokens.extend(tokenize(tool.description));
+    let param_tokens: Vec<String> = tool
         .params
         .iter()
         .flat_map(|p| tokenize(p.name))
@@ -78,19 +68,19 @@ pub fn score_tool(tool: &Tool, tokens: &[String], query_lower: &str) -> f64 {
 
     for t in tokens {
         let mut best = 0.0f64;
-        if name_tokens.contains(t) {
+        if name_tokens.iter().any(|n| n == t) {
             best = best.max(4.0);
         }
-        if kw_tokens.contains(t) {
+        if kw_tokens.iter().any(|n| n == t) {
             best = best.max(3.0);
         }
         if category == *t {
             best = best.max(1.5);
         }
-        if doc_tokens.contains(t) {
+        if doc_tokens.iter().any(|n| n == t) {
             best = best.max(1.2);
         }
-        if param_tokens.contains(t) {
+        if param_tokens.iter().any(|n| n == t) {
             best = best.max(0.6);
         }
         if best == 0.0 && t.len() >= 4 {
@@ -113,8 +103,8 @@ pub fn score_tool(tool: &Tool, tokens: &[String], query_lower: &str) -> f64 {
             score += 6.0;
         }
     }
-    for kp in &kw_phrases {
-        if query_lower.contains(kp.as_str()) {
+    for k in &tool.keywords {
+        if k.contains(' ') && query_lower.contains(&k.to_ascii_lowercase()) {
             score += 4.0;
         }
     }

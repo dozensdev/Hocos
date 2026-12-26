@@ -1,8 +1,8 @@
 //! Minimal pure-Rust read-only SQLite v3 database reader.
 //! Supports: 100-byte header, page size, B-tree table interior (0x05) & leaf (0x0D)
-//! pages, varints, record headers, serial types (NULL, ints, f64, 0/1, BLOB, TEXT),
-//! `sqlite_master` inspection, and full table scans (`SELECT *`).
-//! Overflow pages and WAL journals are reported clearly as unsupported.
+//! pages, overflow payload chains, varints, record headers, serial types
+//! (NULL, ints, f64, 0/1, BLOB, TEXT), `sqlite_master` inspection, and full table
+//! scans (`SELECT *`). WAL journals are reported clearly as unsupported.
 
 use hocos_core::json::{obj, Value};
 
@@ -186,6 +186,61 @@ fn cli_codecs_hex(bytes: &[u8]) -> String {
     s
 }
 
+/// Read a table leaf B-tree cell payload, following SQLite overflow page chains
+/// when `payload_len` exceeds the max local payload size for `page_size`.
+fn read_table_cell_payload<'a>(
+    data: &'a [u8],
+    page: &'a [u8],
+    page_size: usize,
+    p_start: usize,
+    payload_len: usize,
+) -> Result<std::borrow::Cow<'a, [u8]>, String> {
+    let usable = page_size.saturating_sub(data.get(20).copied().unwrap_or(0) as usize);
+    let max_local = usable.saturating_sub(35);
+    if payload_len <= max_local {
+        let p_end = p_start.checked_add(payload_len).ok_or("SQLite payload offset overflow")?;
+        let slice = page.get(p_start..p_end).ok_or("truncated SQLite cell payload")?;
+        return Ok(std::borrow::Cow::Borrowed(slice));
+    }
+
+    let min_local = (usable.saturating_sub(12) * 32 / 255).saturating_sub(23);
+    let overflow_cap = usable.saturating_sub(4);
+    if overflow_cap == 0 {
+        return Err("invalid SQLite usable page size for overflow".into());
+    }
+    let k = min_local + ((payload_len - min_local) % overflow_cap);
+    let local_len = if k <= max_local { k } else { min_local };
+    let local_end = p_start.checked_add(local_len).ok_or("SQLite local payload overflow")?;
+    let next_ptr_end = local_end.checked_add(4).ok_or("SQLite overflow pointer overflow")?;
+    if next_ptr_end > page.len() {
+        return Err("truncated SQLite cell with overflow pointer".into());
+    }
+
+    let mut out = Vec::with_capacity(payload_len.min(16 * 1024 * 1024));
+    out.extend_from_slice(&page[p_start..local_end]);
+    let mut next_page = be_u32(page, local_end).ok_or("truncated overflow page pointer")?;
+    let max_hops = (data.len() / page_size).saturating_add(1);
+    let mut hops = 0usize;
+
+    while out.len() < payload_len {
+        if next_page == 0 {
+            return Err("truncated SQLite overflow chain (premature page 0)".into());
+        }
+        hops += 1;
+        if hops > max_hops {
+            return Err("SQLite overflow page chain cycle detected".into());
+        }
+        let op = page_slice(data, page_size, next_page)?;
+        let following = be_u32(op, 0).ok_or("truncated overflow next-page pointer")?;
+        let need = payload_len - out.len();
+        let avail = overflow_cap.min(op.len().saturating_sub(4));
+        let take = need.min(avail);
+        out.extend_from_slice(&op[4..4 + take]);
+        next_page = following;
+    }
+    Ok(std::borrow::Cow::Owned(out))
+}
+
 fn collect_table_rows(
     data: &[u8],
     page_size: usize,
@@ -215,10 +270,8 @@ fn collect_table_rows(
                 let (rowid, n2) = read_varint(page, cell_off + n1).ok_or("truncated rowid")?;
                 let p_start = cell_off + n1 + n2;
                 let plen = payload_len as usize;
-                if p_start + plen > page.len() {
-                    return Err("SQLite overflow pages are not supported by native reader (use --allow-exec with sqlite3)".into());
-                }
-                let cols = decode_record(&page[p_start..p_start + plen])?;
+                let payload = read_table_cell_payload(data, page, page_size, p_start, plen)?;
+                let cols = decode_record(&payload)?;
                 out.push((rowid as i64, cols));
             }
             Ok(())
@@ -481,5 +534,79 @@ mod tests {
         assert_eq!(rows[0].get("name").and_then(|v| v.as_str()), Some("Ada"));
         assert_eq!(rows[0].get("score").and_then(|v| v.as_i64()), Some(99));
         assert_eq!(rows[1].get("name").and_then(|v| v.as_str()), Some("Bob"));
+    }
+
+    #[test]
+    fn reads_overflow_page_chain_natively() {
+        let ps = 512usize;
+        let mut db = vec![0u8; ps * 4]; // page 1 master, page 2 leaf, pages 3 & 4 overflow
+        db[..16].copy_from_slice(MAGIC);
+        db[16..18].copy_from_slice(&(ps as u16).to_be_bytes());
+        db[18] = 1;
+        db[19] = 1;
+        db[28..32].copy_from_slice(&4u32.to_be_bytes());
+        db[56..60].copy_from_slice(&1u32.to_be_bytes());
+
+        // Page 1: sqlite_master referencing `docs` on rootpage 2
+        let mut master_rec = Vec::new();
+        let mut hdr = Vec::new();
+        let mut body = Vec::new();
+        for f in ["table", "docs", "docs"] {
+            enc_varint(13 + (f.len() as u64) * 2, &mut hdr);
+            body.extend_from_slice(f.as_bytes());
+        }
+        enc_varint(1, &mut hdr);
+        body.push(2);
+        let ddl = "CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT)";
+        enc_varint(13 + (ddl.len() as u64) * 2, &mut hdr);
+        body.extend_from_slice(ddl.as_bytes());
+        enc_varint((hdr.len() + 1) as u64, &mut master_rec);
+        master_rec.extend_from_slice(&hdr);
+        master_rec.extend_from_slice(&body);
+        write_leaf_page(&mut db[..ps], 100, &[(1, master_rec)]);
+
+        // Build a large record (> 512 bytes) spanning 2 overflow pages
+        let long_text = "x".repeat(700);
+        let rec = make_record(&[None, Some(&long_text)], &[]);
+        assert!(rec.len() > ps);
+
+        let max_local = ps - 35;
+        let min_local = ((ps - 12) * 32 / 255) - 23;
+        let overflow_cap = ps - 4;
+        let k = min_local + ((rec.len() - min_local) % overflow_cap);
+        let local_len = if k <= max_local { k } else { min_local };
+
+        // Write page 2 leaf cell manually with overflow pointer to page 3
+        let p2 = &mut db[ps..ps * 2];
+        p2[0] = 0x0D;
+        p2[3..5].copy_from_slice(&1u16.to_be_bytes());
+        let mut cell = Vec::new();
+        enc_varint(rec.len() as u64, &mut cell);
+        enc_varint(7, &mut cell); // rowid = 7
+        cell.extend_from_slice(&rec[..local_len]);
+        cell.extend_from_slice(&3u32.to_be_bytes()); // next overflow = page 3
+        let write_ptr = ps - cell.len();
+        p2[write_ptr..ps].copy_from_slice(&cell);
+        p2[8..10].copy_from_slice(&(write_ptr as u16).to_be_bytes());
+        p2[5..7].copy_from_slice(&(write_ptr as u16).to_be_bytes());
+
+        // Overflow page 3 -> page 4
+        let rest = &rec[local_len..];
+        let first_chunk = overflow_cap.min(rest.len());
+        let p3 = &mut db[ps * 2..ps * 3];
+        p3[0..4].copy_from_slice(&4u32.to_be_bytes());
+        p3[4..4 + first_chunk].copy_from_slice(&rest[..first_chunk]);
+
+        // Overflow page 4 -> 0 (end)
+        let tail = &rest[first_chunk..];
+        let p4 = &mut db[ps * 3..ps * 4];
+        p4[0..4].copy_from_slice(&0u32.to_be_bytes());
+        p4[4..4 + tail.len()].copy_from_slice(tail);
+
+        let (cols, rows) = scan_table(&db, "docs", 10).unwrap();
+        assert_eq!(cols, vec!["id", "body"]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("id").and_then(|v| v.as_i64()), Some(7));
+        assert_eq!(rows[0].get("body").and_then(|v| v.as_str()), Some(long_text.as_str()));
     }
 }

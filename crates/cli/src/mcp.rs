@@ -93,12 +93,12 @@ fn compact_meta_tools() -> Vec<Value> {
     ]
 }
 
-fn mcp_tool_descriptor(tool: &hocos_core::Tool) -> Value {
+fn mcp_tool_descriptor(tool: &hocos_core::Tool, compact: bool) -> Value {
     let info = tool.info_value();
     let input_schema = info.get("input_schema").cloned().unwrap_or_else(|| {
         obj(vec![("type", Value::from("object")), ("properties", obj(vec![]))])
     });
-    let desc = if tool.description.is_empty() {
+    let desc = if compact || tool.description.is_empty() {
         tool.summary.to_string()
     } else {
         format!("{} — {}", tool.summary, tool.description)
@@ -214,7 +214,7 @@ pub fn handle_rpc_opts(
                     mcp_opts.categories.is_empty()
                         || mcp_opts.categories.iter().any(|c| c == t.category)
                 })
-                .map(mcp_tool_descriptor)
+                .map(|t| mcp_tool_descriptor(t, mcp_opts.compact))
                 .collect();
             Some(rpc_ok(id, obj(vec![("tools", Value::Arr(tools))])))
         }
@@ -281,8 +281,51 @@ pub fn handle_rpc_opts(
     }
 }
 
-pub fn handle_rpc(engine: &Engine, req: &Value, mcp_mode: bool, client: &'static str) -> Option<Value> {
-    handle_rpc_opts(engine, req, mcp_mode, client, &McpOpts::default())
+/// Read one newline-terminated line up to `max_bytes`.
+/// Returns `Ok(None)` on EOF, `Ok(Some(line))` on normal line, or
+/// `Err(true)` if the line exceeded `max_bytes` (draining through '\n').
+fn read_line_limited<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<Option<Result<String, ()>>> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut exceeded = false;
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            if buf.is_empty() && !exceeded {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            let chunk = &avail[..=pos];
+            if !exceeded {
+                if buf.len() + chunk.len() > max_bytes {
+                    exceeded = true;
+                    buf.clear();
+                } else {
+                    buf.extend_from_slice(chunk);
+                }
+            }
+            let consume = chunk.len();
+            reader.consume(consume);
+            break;
+        } else {
+            let consume = avail.len();
+            if !exceeded {
+                if buf.len() + consume > max_bytes {
+                    exceeded = true;
+                    buf.clear();
+                } else {
+                    buf.extend_from_slice(avail);
+                }
+            }
+            reader.consume(consume);
+        }
+    }
+    if exceeded {
+        return Ok(Some(Err(())));
+    }
+    let s = String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    Ok(Some(Ok(s)))
 }
 
 /// Run newline-delimited JSON-RPC 2.0 loop over stdin/stdout.
@@ -291,24 +334,22 @@ pub fn run_stdio(engine: &Engine, mcp_mode: bool, mcp_opts: &McpOpts) -> io::Res
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());
     let client = if mcp_mode { "mcp" } else { "rpc" };
-    let mut line = String::new();
     let mut reader = stdin.lock();
     let max_line = (engine.policy().max_input_bytes as usize).max(16 * 1024 * 1024);
 
     loop {
-        line.clear();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
-        }
+        let line = match read_line_limited(&mut reader, max_line)? {
+            None => break,
+            Some(Err(())) => {
+                let resp = rpc_err(Value::Null, -32600, "request exceeds max_input_bytes", None);
+                writeln!(out, "{}", resp.to_json())?;
+                out.flush()?;
+                continue;
+            }
+            Some(Ok(s)) => s,
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.len() > max_line {
-            let resp = rpc_err(Value::Null, -32600, "request exceeds max_input_bytes", None);
-            writeln!(out, "{}", resp.to_json())?;
-            out.flush()?;
             continue;
         }
         let resp = match hocos_core::json::parse(trimmed) {
@@ -334,4 +375,40 @@ pub fn run_stdio(engine: &Engine, mcp_mode: bool, mcp_opts: &McpOpts) -> io::Res
         out.flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_line_limited_rejects_oversized_and_drains() {
+        let data = b"1234567890abcdef\nok\n";
+        let mut reader = io::BufReader::new(Cursor::new(&data[..]));
+        let first = read_line_limited(&mut reader, 8).unwrap();
+        assert!(matches!(first, Some(Err(()))));
+        let second = read_line_limited(&mut reader, 8).unwrap();
+        assert_eq!(second.unwrap().unwrap(), "ok\n");
+        let eof = read_line_limited(&mut reader, 8).unwrap();
+        assert!(eof.is_none());
+    }
+
+    #[test]
+    fn compact_with_categories_uses_short_descriptions() {
+        let engine = Engine::new(hocos_tools::registry(), hocos_core::Policy::default()).unwrap();
+        let req = obj(vec![
+            ("jsonrpc", Value::from("2.0")),
+            ("id", Value::from(1)),
+            ("method", Value::from("tools/list")),
+        ]);
+        let opts = McpOpts { compact: true, categories: vec!["hash".to_string()] };
+        let resp = handle_rpc_opts(&engine, &req, true, "test", &opts).unwrap();
+        let tools = resp.get("result").and_then(|r| r.get("tools")).and_then(|t| t.as_arr()).unwrap();
+        assert!(!tools.is_empty());
+        for t in tools {
+            let desc = t.get_str("description").unwrap_or("");
+            assert!(!desc.contains(" — "), "compact category descriptor should use summary only: {}", desc);
+        }
+    }
 }

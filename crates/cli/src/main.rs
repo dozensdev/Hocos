@@ -200,14 +200,20 @@ fn parse_scalar_arg(v: &str) -> Value {
 }
 
 fn format_and_print_env(env: &Value, global: &GlobalOpts, tool_label: &str) {
-    let raw_text = env.to_json();
-    let target = if global.compact {
-        mcp::compact_envelope(env)
+    let gain_log = if !global.policy.read_only {
+        gain::active_log_path(global.gain_log.as_deref(), global.track)
     } else {
-        env.clone()
+        None
+    };
+    let compact_val;
+    let target: &Value = if global.compact {
+        compact_val = mcp::compact_envelope(env);
+        &compact_val
+    } else {
+        env
     };
     let (mut text, mode) = if global.toon {
-        let (t, used) = hocos_codecs::toon::encode_toon_or_json(&target, false);
+        let (t, used) = hocos_codecs::toon::encode_toon_or_json(target, false);
         (t, if used { "toon" } else if global.compact { "compact" } else { "json" })
     } else if global.pretty {
         (target.to_json_pretty(), if global.compact { "compact-pretty" } else { "pretty" })
@@ -221,26 +227,29 @@ fn format_and_print_env(env: &Value, global: &GlobalOpts, tool_label: &str) {
             text = format!("{}... [truncated to {} chars]", taken, cap);
         }
     }
-    if !global.policy.read_only {
-        if let Some(log_path) = gain::active_log_path(global.gain_log.as_deref(), global.track) {
-            // Prefer tool-reported raw_bytes when a condensing tool ran.
-            let tool_raw = env
-                .get("result")
-                .and_then(|r| r.get("raw_bytes"))
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize);
-            let tool_emit = env
-                .get("result")
-                .and_then(|r| r.get("emitted_bytes"))
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize);
-            let (raw_b, emit_b) = match (tool_raw, tool_emit) {
-                (Some(r), Some(e)) if !global.compact && !global.toon && global.max_chars.is_none() => (r, e),
-                (Some(r), _) if r > raw_text.len() => (r, text.len()),
-                _ => (raw_text.len(), text.len()),
-            };
-            gain::record(&log_path, tool_label, mode, raw_b, emit_b);
-        }
+    if let Some(log_path) = gain_log {
+        // Avoid serializing raw envelope unless needed for gain comparison.
+        let raw_len = if !global.compact && !global.toon && !global.pretty && global.max_chars.is_none() {
+            text.len()
+        } else {
+            env.to_json().len()
+        };
+        let tool_raw = env
+            .get("result")
+            .and_then(|r| r.get("raw_bytes"))
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize);
+        let tool_emit = env
+            .get("result")
+            .and_then(|r| r.get("emitted_bytes"))
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize);
+        let (raw_b, emit_b) = match (tool_raw, tool_emit) {
+            (Some(r), Some(e)) if !global.compact && !global.toon && global.max_chars.is_none() => (r, e),
+            (Some(r), _) if r > raw_len => (r, text.len()),
+            _ => (raw_len, text.len()),
+        };
+        gain::record(&log_path, tool_label, mode, raw_b, emit_b);
     }
     println!("{}", text);
 }

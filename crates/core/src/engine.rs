@@ -93,7 +93,7 @@ impl Engine {
             }
             None => None,
         };
-        let temp_dir = std::env::temp_dir().join(format!("cli-tmp-{}-{}", std::process::id(), now_ms()));
+        let temp_dir = std::env::temp_dir().join(format!("{}-tmp-{}-{}", crate::BRAND, std::process::id(), now_ms()));
         Ok(Engine { registry, policy, temp_dir, audit, metrics: Mutex::new(MetricsStore::default()) })
     }
 
@@ -190,17 +190,8 @@ impl Engine {
                 .registry
                 .get(name)
                 .ok_or_else(|| ToolError::not_found(format!("unknown tool '{}'", name)))?;
-            if self.policy.max_input_bytes > 0 {
-            let inline_bytes = args.approx_size() as u64;
-            if inline_bytes > self.policy.max_input_bytes {
-                return Err(ToolError::limit(format!(
-                    "inline arguments of ~{} bytes exceed --max-input ({} bytes)",
-                    inline_bytes, self.policy.max_input_bytes
-                ))
-                .with_hint("raise --max-input or pass a smaller payload"));
-            }
-        }
-        let normalized = validate_args(tool, args)?;
+            self.check_inline_limit(args)?;
+            let normalized = validate_args(tool, args)?;
             cancel.check()?;
             self.call_virtual(name, &normalized, cancel, client, depth)
         } else {
@@ -222,6 +213,17 @@ impl Engine {
                 return Err(ToolError::not_found(format!("unknown tool '{}'", name)).with_hint(hint));
             }
         };
+        self.check_inline_limit(args)?;
+        let normalized = validate_args(tool, args)?;
+        self.check_permissions(tool, &normalized)?;
+        let handler = tool.handler.ok_or_else(|| ToolError::internal(format!("tool '{}' has no handler", name)))?;
+        let mut ctx = Ctx::new(&self.policy, cancel.clone(), self.policy.timeout_ms, &self.temp_dir, client);
+        let out = handler(&mut ctx, &normalized)?;
+        ctx.check_deadline()?;
+        Ok(out)
+    }
+
+    fn check_inline_limit(&self, args: &Value) -> Result<(), ToolError> {
         if self.policy.max_input_bytes > 0 {
             let inline_bytes = args.approx_size() as u64;
             if inline_bytes > self.policy.max_input_bytes {
@@ -232,13 +234,7 @@ impl Engine {
                 .with_hint("raise --max-input or pass a smaller payload"));
             }
         }
-        let normalized = validate_args(tool, args)?;
-        self.check_permissions(tool, &normalized)?;
-        let handler = tool.handler.ok_or_else(|| ToolError::internal(format!("tool '{}' has no handler", name)))?;
-        let mut ctx = Ctx::new(&self.policy, cancel.clone(), self.policy.timeout_ms, &self.temp_dir, client);
-        let out = handler(&mut ctx, &normalized)?;
-        ctx.check_deadline()?;
-        Ok(out)
+        Ok(())
     }
 
     fn check_permissions(&self, tool: &Tool, args: &Value) -> Result<(), ToolError> {
@@ -453,7 +449,6 @@ impl Engine {
 
     fn v_plan(&self, args: &Value) -> Value {
         let mode = opt_str(args, "mode").unwrap_or("chain");
-        let key = if mode == "batch" { "operations" } else { "steps" };
         let steps = args
             .get_arr("steps")
             .or_else(|| args.get_arr("operations"))
@@ -467,7 +462,6 @@ impl Engine {
         let mut any_write = false;
         let mut any_network = false;
         let mut any_exec = false;
-        let _ = key;
         if steps.len() > self.policy.max_steps {
             all_valid = false;
             warnings.push(Value::from(format!(
@@ -755,7 +749,7 @@ fn is_virtual(name: &str) -> bool {
 
 fn parse_step(step: &Value, index: usize) -> Result<(String, Value), ToolError> {
     match step {
-        Value::Obj(pairs) => {
+        Value::Obj(_) => {
             let tool = match step.get("tool") {
                 Some(Value::Str(s)) if !s.is_empty() => s.clone(),
                 Some(Value::Str(_)) => {
@@ -787,7 +781,6 @@ fn parse_step(step: &Value, index: usize) -> Result<(String, Value), ToolError> 
                     .with_param("steps"))
                 }
             };
-            let _ = pairs;
             Ok((tool, args))
         }
         other => Err(ToolError::invalid(format!(
@@ -820,9 +813,14 @@ fn redact_value(v: &Value) -> Value {
                 .collect(),
         ),
         Value::Arr(a) => Value::Arr(a.iter().map(redact_value).collect()),
-        Value::Str(s) if s.chars().count() > 300 => {
-            let head: String = s.chars().take(300).collect();
-            Value::from(format!("{}… ({} chars)", head, s.chars().count()))
+        Value::Str(s) if s.len() > 300 => {
+            let count = s.chars().count();
+            if count > 300 {
+                let head: String = s.chars().take(300).collect();
+                Value::from(format!("{}… ({} chars)", head, count))
+            } else {
+                Value::Str(s.clone())
+            }
         }
         other => other.clone(),
     }

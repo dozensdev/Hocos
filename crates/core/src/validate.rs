@@ -104,7 +104,7 @@ fn coerce(p: &Param, v: &Value) -> Result<Value, ToolError> {
     let wrong = |expected: &str, got: &Value| {
         ToolError::invalid_param(
             p.name,
-            format!("parameter '{}' must be {}, got {} ({})", p.name, expected, expected, got.type_name()),
+            format!("parameter '{}' must be {}, got {}", p.name, expected, got.type_name()),
         )
         .with_hint(format!("{} — {}", p.desc, p.name))
     };
@@ -270,5 +270,11 @@ mod tests {
         assert!(validate_args(&tool(), &parse(r#"{"text":"a","mode":"sideways"}"#).unwrap()).is_err());
         let e = validate_args(&tool(), &parse(r#"{"text":"a","count":99}"#).unwrap()).unwrap_err();
         assert!(e.message.contains("<= 10"));
+    }
+
+    #[test]
+    fn type_mismatch_error_does_not_repeat_expected_type() {
+        let e = validate_args(&tool(), &parse(r#"{"text":["not","a","str"]}"#).unwrap()).unwrap_err();
+        assert_eq!(e.message, "parameter 'text' must be a string, got array");
     }
 }

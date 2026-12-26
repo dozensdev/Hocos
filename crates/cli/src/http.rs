@@ -171,6 +171,7 @@ fn read_http_request(stream: &mut TcpStream, max_body: usize) -> Result<(String,
     let mut headers = HashMap::new();
     let mut header_bytes = req_line.len();
     let mut content_len = 0usize;
+    let mut is_chunked = false;
     loop {
         let mut line = String::new();
         let n = reader.read_line(&mut line).map_err(|_| (400, "failed to read headers".into()))?;
@@ -186,18 +187,73 @@ fn read_http_request(stream: &mut TcpStream, max_body: usize) -> Result<(String,
             let val = v.trim().to_string();
             if key == "content-length" {
                 content_len = val.parse::<usize>().map_err(|_| (400, "invalid Content-Length".into()))?;
+            } else if key == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
+                is_chunked = true;
             }
             headers.insert(key, val);
         }
     }
-    if content_len > max_body {
-        return Err((413, format!("body exceeds max_body ({} bytes)", max_body)));
-    }
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        reader.read_exact(&mut body).map_err(|_| (400, "truncated request body".into()))?;
-    }
+    let body = if is_chunked {
+        read_chunked_body(&mut reader, max_body)?
+    } else {
+        if content_len > max_body {
+            return Err((413, format!("body exceeds max_body ({} bytes)", max_body)));
+        }
+        read_exact_incremental(&mut reader, content_len)?
+    };
     Ok((method, target, headers, body))
+}
+
+fn read_exact_incremental<R: Read>(reader: &mut R, content_len: usize) -> Result<Vec<u8>, (u16, String)> {
+    let mut body = Vec::with_capacity(content_len.min(64 * 1024));
+    let mut remaining = content_len;
+    let mut buf = [0u8; 8192];
+    while remaining > 0 {
+        let want = remaining.min(buf.len());
+        let n = reader.read(&mut buf[..want]).map_err(|_| (400, "truncated request body".into()))?;
+        if n == 0 {
+            return Err((400, "truncated request body".into()));
+        }
+        body.extend_from_slice(&buf[..n]);
+        remaining -= n;
+    }
+    Ok(body)
+}
+
+fn read_chunked_body<R: BufRead>(reader: &mut R, max_body: usize) -> Result<Vec<u8>, (u16, String)> {
+    let mut out = Vec::new();
+    let mut size_line = String::new();
+    loop {
+        size_line.clear();
+        let n = reader.read_line(&mut size_line).map_err(|_| (400, "failed to read chunk size".into()))?;
+        if n == 0 {
+            return Err((400, "truncated chunked request body".into()));
+        }
+        let hex = size_line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(hex, 16).map_err(|_| (400, "invalid chunk size".into()))?;
+        if size == 0 {
+            // Drain trailing headers until empty line.
+            loop {
+                size_line.clear();
+                let m = reader.read_line(&mut size_line).map_err(|_| (400, "failed to read chunk trailer".into()))?;
+                if m == 0 || size_line == "\r\n" || size_line == "\n" {
+                    break;
+                }
+            }
+            break;
+        }
+        if out.len().saturating_add(size) > max_body {
+            return Err((413, format!("body exceeds max_body ({} bytes)", max_body)));
+        }
+        let chunk = read_exact_incremental(reader, size)?;
+        out.extend_from_slice(&chunk);
+        size_line.clear();
+        let crlf = reader.read_line(&mut size_line).map_err(|_| (400, "truncated chunk terminator".into()))?;
+        if crlf == 0 || !size_line.trim().is_empty() {
+            return Err((400, "invalid chunk terminator".into()));
+        }
+    }
+    Ok(out)
 }
 
 fn parse_json_body(body: &[u8]) -> Result<Value, String> {
@@ -233,6 +289,13 @@ fn handle_connection(
             return;
         }
     };
+
+    if method == "OPTIONS" {
+        let hdr = "HTTP/1.1 204 No Content\r\nAllow: GET, POST, OPTIONS\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\r\n";
+        let _ = stream.write_all(hdr.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
 
     if let Some(expected) = &token {
         let provided = headers
@@ -324,10 +387,14 @@ fn handle_connection(
             exec_body(&engine, name, &body, &cancel, &opts)
         }
         ("POST", "/rpc") => match parse_json_body(&body) {
-            Ok(v) => match mcp::handle_rpc(&engine, &v, false, "http-rpc") {
-                Some(r) => (200, r),
-                None => (200, obj(vec![("ok", Value::Bool(true))])),
-            },
+            Ok(v) => {
+                let compact = query.get("compact").map(|s| s == "1" || s.eq_ignore_ascii_case("true")).unwrap_or(false);
+                let rpc_opts = mcp::McpOpts { compact, categories: Vec::new() };
+                match mcp::handle_rpc_opts(&engine, &v, false, "http-rpc", &rpc_opts) {
+                    Some(r) => (200, r),
+                    None => (200, obj(vec![("ok", Value::Bool(true))])),
+                }
+            }
             Err(e) => (400, obj(vec![("jsonrpc", Value::from("2.0")), ("id", Value::Null), ("error", obj(vec![("code", Value::from(-32700i64)), ("message", Value::from(e))]))])),
         },
         _ => (404, obj(vec![("ok", Value::Bool(false)), ("error", ToolError::not_found(format!("no route for {} {}", method, path)).to_value())])),
@@ -445,5 +512,25 @@ mod tests {
             assert_eq!(active.load(Ordering::Acquire), 1);
         }
         assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn read_chunked_body_decodes_and_enforces_limit() {
+        let raw = b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        let mut r = BufReader::new(&raw[..]);
+        assert_eq!(read_chunked_body(&mut r, 64).unwrap(), b"hello world");
+
+        let mut r2 = BufReader::new(&raw[..]);
+        let err = read_chunked_body(&mut r2, 8).unwrap_err();
+        assert_eq!(err.0, 413);
+    }
+
+    #[test]
+    fn read_exact_incremental_rejects_truncated() {
+        let raw = b"abc";
+        let mut r = &raw[..];
+        assert_eq!(read_exact_incremental(&mut r, 3).unwrap(), b"abc");
+        let mut r2 = &raw[..];
+        assert_eq!(read_exact_incremental(&mut r2, 5).unwrap_err().0, 400);
     }
 }
